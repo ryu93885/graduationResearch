@@ -232,3 +232,360 @@ labels = {label["id"]:(labelGroups["name"],label["name"].strip()) for label in l
 | A-02 | 大きなデータを全部 `print` しない | 未確認 |
 | A-03 | 相対パスをやめて `paths.raw_dir()` を使う | 未対応（annotations.py に仕上げるとき） |
 | A-04 | リストと辞書の区別 | 済 |
+
+---
+
+## 2026-12-07（3） 前の節の訂正と状態の更新
+
+### 訂正
+
+- **A-04 の「`len(labels)` は 46 になるはず」は誤りである。正しくは 52 である。**
+  - 各グループのラベルの数（6 + 7 + 9 + 8 + 8 + 3 + 11）の足し算を誤っていた。
+  - ユーザーの結果（52）が正しい。ID の重複や上書きは起きていない。
+- 最初の説明で、`labels` の例として `"L_1el": ("Calculated", "Lung Opacity")` と書いた（「仮」と添えていた）。実際の `L_1el` は、Team 1 の No Lung Opacity / Not Normal である。最終ラベルの ID は、`L_o8w`（Normal）、`L_yd0`（No Lung Opacity / Not Normal）、`L_v8n`（Lung Opacity）である。
+
+### 状態の更新
+
+- G-03（f-string の中の `"`）：未確認 → **済**（ユーザーが修正）
+
+---
+
+## 2026-12-07（4） `load_project` と `label_names` を関数にまとめる
+
+### 修正前のコード
+
+```python
+import json
+from pathlib import Path
+
+#jsonPath = Path("../../../data/raw/pneumonia-challenge-annotations-adjudicated-kaggle_2018.json")
+
+
+def load_project(path)->dict:
+    """
+    1.jsonファイルの読み込みと辞書への格納
+    """
+    jsonData = json.loads(Path(jsonPath).read_text(encoding="utf-8"))
+    labelGroups = jsonData["labelGroups"]
+    annotations = jsonData["datasets"][0]["annotations"]
+    """
+    2.対応表の作成
+    """
+    labels = labelnames(labelGroups)
+    return labels
+
+def labelnames(labelGroups:dict):
+    labels = {label["id"]:(group["name"],label["name"].strip()) for group in labelGroups for label in group["labels"]}
+    return labels
+```
+
+### 文法の修正
+
+#### G-06 引数の `path` を使わず、コメントにした `jsonPath` を使っている【済】
+
+- 修正前：`json.loads(Path(jsonPath).read_text(encoding="utf-8"))`
+- 修正後：`json.loads(Path(path).read_text(encoding="utf-8"))`
+- 理由：`jsonPath` の行をコメントにしたので、関数の中では `jsonPath` が定義されていない。このため、`NameError` になる。関数の中では、受け取った引数（`path`）を使う。
+
+#### G-07 型ヒントが中身と合っていない【未確認】
+
+- 修正前：`def labelnames(labelGroups:dict):`
+- 修正後：`def label_names(project: dict) -> dict:`（JSON 全体を受け取る形。A-05）
+- 理由：
+  - `labelGroups` はリストである（A-04）。
+  - 型ヒントは実行時には確かめられないのでエラーにはならないが、読む人を誤解させる。
+
+#### G-08 関数の途中の `"""…"""` はコメントにならない【未確認】
+
+- 修正前：関数の途中に `"""2.対応表の作成"""` と書いている。
+- 修正後：`# 2. 対応表の作成` のように `#` で書く。
+- 理由：
+  - `"""` の文字列は、**関数の先頭に置いたときだけ** docstring（関数の説明）として扱われる。
+  - 途中に置くと、何もしない文字列があるだけになる。
+
+#### G-09 名前の付け方（任意）【未確認】
+
+- 修正前：`jsonData`、`labelnames`
+- 修正後：`json_data`、`label_names`
+- 理由：
+  - Python の慣習（PEP 8）では、変数名と関数名は小文字と `_` でつなぐ。
+  - 関数名は、向こうのチャットの設計（`load_project`、`label_names`、`final_labels`、`reader_counts`）にそろえると、手直しのときに照らし合わせやすい。
+
+### アルゴリズムの修正
+
+#### A-05 `load_project` が `labels` だけを返している（関数の役割の分け方）【済】
+
+- 修正前：`load_project` が次の 3 つをすべて行い、最後に `labels` だけを返す。
+  1. JSON を読む
+  2. `annotations` を取り出す
+  3. 対応表を作る
+- 修正後：関数ごとに役割を 1 つにする。
+
+  | 関数 | 受け取るもの | 返すもの |
+  |---|---|---|
+  | `load_project(path)` | ファイルの場所 | JSON 全体 |
+  | `label_names(project)` | JSON 全体 | `labels` 辞書 |
+  | `final_labels(project, labels)` | JSON 全体と `labels` | ラベルの表と BBox の表 |
+
+- 理由：
+  - 関数の外に `labels` しか出てこないので、`annotations` が使えず、`final_labels` が作れない。
+  - 関数の役割を 1 つにすると、関数ごとにテストを書ける。
+
+#### A-06 確かめるための `print` は `if __name__ == "__main__":` にまとめる【未確認】
+
+- 修正前：コメントにした `print` が、関数の中に散らばっている。
+- 修正後：ファイルの最後にまとめる。
+
+  ```python
+  if __name__ == "__main__":
+      from gradresearch2 import paths
+      from gradresearch2.data.sources import SOURCES
+
+      project = load_project(paths.raw_dir() / SOURCES["annotations"].filename)
+      labels = label_names(project)
+      print(len(labels))                                   # 52
+      print(len(project["datasets"][0]["annotations"]))    # 83809
+  ```
+
+- 理由：
+  - このブロックは、ファイルを直接実行したとき（`python annotations.py`）だけ動く。
+  - ほかのファイルから `import` したときには動かない。
+  - A-03 の `paths.raw_dir()` も、ここで使う。`from gradresearch2 import ...` を使うには、リポジトリのいちばん上で `pip install -e ".[dev]"` を 1 回実行しておく。
+
+### A-03 の補足（状態は未対応のまま）
+
+- 相対パスの起点は、**プログラムのファイルの場所ではなく、`python` を実行したときにターミナルが開いているフォルダ**である。
+  - `src/gradresearch2/data/` から実行すれば、`../../../data/raw/…` はリポジトリの `data/raw/…` を指す。
+  - リポジトリのいちばん上や Colab から実行すると、見つからない。
+- `paths.py` は、自分のファイルの場所からリポジトリの場所を計算している（`Path(__file__).resolve().parents[2]`）。データのフォルダは、次の順で決まる。
+  1. 環境変数 `GR2_DATA_DIR`
+  2. Colab なら Drive の `MyDrive/graduationResearch2/data`
+  3. ローカル PC なら `<リポジトリ>/data`
+- ファイル名は、`SOURCES["annotations"].filename`（`sources.py`）にある。
+
+---
+
+## 2026-12-07（5） `final_labels` の作成
+
+### 修正前のコード
+
+```python
+def final_labels(project:dict,labels:dict):
+    """
+    args
+    project(dict):jsonファイルの中身(load_projectの戻り値)
+    labels(dict):label(dict):ラベルid、グループ名、ラベル名
+    return
+    """
+    info_image = project["datasets"][0]["annotations"]
+    rows = []
+    for info_list,labels_list in zip(info_image,labels):
+        if labels_list["id"] != info_list["labelId"]:
+            continue
+
+        final_class = labels_list["id"][1]
+        x = pd.notna if info_list["data"] == None else info_list["data"]["x"]
+        y = pd.notna if info_list["data"] == None else info_list["data"]["y"]
+        width = pd.notna if info_list["data"] == None else info_list["data"]["width"]
+        hight = pd.notna if info_list["data"] == None else info_list["data"]["height"]
+
+        info_dict_needed = {
+            "study_uid":info_list["StudyInstanceUID"],
+            "sinal_class":final_class,
+            "x":x,
+            "y":y,
+            "w":width,
+            "h":hight
+        }
+        rows.append(info_dict_needed)
+    calc = pd.DataFrame(rows)
+
+    images = (calc.groupby("study_uid").agg(final_class = ("final_class","first"),n_boxes = ("x","count")).reset_index())
+
+    images["target"] = (images["final_class"] == "Lung Opacity").astype(int)
+    boxes = calc.dropna(subset = ["x"])[["study_uid","x","y","w","h"]].reset_index(drop=True)
+
+    return images,boxes
+```
+
+後半の pandas の部分（`pd.DataFrame` → `groupby` → `target` → `dropna`）は、方針どおりで正しかった。誤りはループの部分にあった。
+
+### 文法の修正
+
+#### G-10 値がないときに `pd.notna` を入れている【済】
+
+- 修正前：`x = pd.notna if info_list["data"] == None else ...`
+- 修正後：`"x": None if d is None else d["x"]`
+- 理由：
+  - `pd.notna` は「値があるかを調べる**関数**」で、「値がない」という印ではない。表の中に、関数そのものが入ってしまう。
+  - 試すと、`count` が関数を 1 件と数え、`dropna` でも消えなかった。このため、BBox のない画像の `n_boxes` が 1 以上になり、BBox の表に BBox のない行が混ざる。
+  - 値がないときは `None` を入れる。`pd.DataFrame` にしたとき、自動で `NaN` になる。
+
+#### G-11 列名のつづり `"sinal_class"`【済】
+
+- 修正前：`"sinal_class": final_class`
+- 修正後：`"final_class": name`
+- 理由：`rows` に入れる列名と、`groupby` で取り出す列名（`"final_class"`）が違うため、`KeyError` になる。
+
+#### G-12 `== None` → `is None`【未確認】
+
+- 理由：
+  - `None` と比べるときは `is None` と書くのが、Python の決まりである（PEP 8）。
+  - pandas や numpy の値を `==` で比べると、思わぬ結果になることがある。
+
+#### G-13 同じ式を繰り返さない・つづり・docstring・import【未確認】
+
+- `info_list["data"]` を 4 回書いている。`d = ann["data"]` と 1 回だけ変数に入れる。
+- `hight` は `height` のつづり違い（同じ名前で使っているので動くが、直す）。
+- docstring の `return` の説明が空。何を返すか（下の「レビューで示した例」）を書く。
+- ファイルの先頭に `import pandas as pd` が必要である。pandas は `pyproject.toml` にまだ入っていない（`pip install pandas`）。
+
+#### G-14 変数名が中身と合っていない【未確認】
+
+| 修正前 | 中身 | 修正後 |
+|---|---|---|
+| `info_image` | 注釈 83,809 件の**リスト** | `annotations` |
+| `info_list` | 注釈 **1 件の辞書**（リストではない） | `ann` |
+| `labels_list` | `labels` のキー 1 つ（文字列） | 不要（A-07） |
+
+- 理由：`info_list` という「リスト」の名前のせいで、2 つのリストを組にする `zip` を使う流れ（A-07）になったと考えられる。名前を中身に合わせると、取り違えを防げる。
+
+### アルゴリズムの修正
+
+#### A-07 `zip` で注釈と辞書を組にしている → 辞書は ID で引く【済】
+
+- 修正前：`for info_list, labels_list in zip(info_image, labels):`
+- 修正後：
+
+  ```python
+  for ann in annotations:
+      group, name = labels[ann["labelId"]]   # 'L_v8n' → ('Calculated', 'Lung Opacity')
+  ```
+
+- 理由：
+  - `zip` は、2 つのものを**先頭から順番に 1 つずつ組にする**。注釈 1 件のラベルが、たまたま同じ順番の位置にあるわけではない。
+  - 短いほう（`labels` の 52 件）で止まるので、83,809 件のうち最初の 52 件しか見ない（実データで確かめた）。
+  - 辞書を `for` で回すと、出てくるのは**キー（`'L_3gg'` などの文字列）だけ**である。このため、`labels_list["id"]` で `TypeError: string indices must be integers` になる。
+  - 使い分けは次のとおりである。
+    - `zip`：「同じ順番に並んだもの同士」を組にするとき
+    - 辞書：「キーで直接引く」とき
+
+#### A-08 `Calculated`（最終ラベル）だけを残す条件がない【済】
+
+- 修正後：
+
+  ```python
+  if group != "Calculated":
+      continue
+  ```
+
+- 理由：
+  - 条件がないと、Team 1・Team 2・Team 2a・Adjudication などの読影者の注釈も、全部入ってしまう。
+  - ID（`L_o8w` など）を直接書かず、グループ名で選ぶ。ID はデータの書き出しのたびに変わりうる記号で、テスト用の作り物の JSON では別の ID を使うためである。
+
+#### A-09 `final_class` に ID の 2 文字目が入っている【済】
+
+- 修正前：`final_class = labels_list["id"][1]`（`'L_v8n'` なら `'_'`）
+- 修正後：A-07 で受け取った `name`（タプルの 2 番目）を使う。
+
+### データ構造のメモ（修正ではないが、間違えやすい点）
+
+- **`"Calculated"` は、注釈の中にはない。** `labelGroups` の中にある、グループの名前である。注釈が持っているのは `labelId`（`'L_v8n'` など）だけなので、`labels` 辞書で引いて初めてグループ名がわかる。
+- **`data` の値は 2 通りある。**
+
+  | `data` の値 | 件数 | どの注釈か |
+  |---|---|---|
+  | `None` | 51,785 件 | BBox を描かないラベル（Normal、Not Normal など） |
+  | 辞書 | 32,024 件 | Lung Opacity。キーは `x`、`y`、`width`、`height` の 4 つ |
+
+  - 注釈のリストの先頭 5 件は、すべて `None` である。BBox の入った最初の注釈は `annotations[5]` である。
+  - 同じラベルなのに、BBox を持つ注釈と持たない注釈が混ざっている例はない。
+- **`width`・`height` は 2 か所にある。**
+
+  | 書き方 | 意味 |
+  |---|---|
+  | `ann["width"]`、`ann["height"]` | **画像**の大きさ（1024。BBox のない注釈では `None`） |
+  | `ann["data"]["width"]`、`ann["data"]["height"]` | **BBox** の幅と高さ ← 使うのはこちら |
+
+  `ann["width"]` と書くと、エラーにはならず、すべての BBox の幅が 1024 になる。
+
+### レビューで示した例（実データで、期待される数と一致することを確かめた）
+
+```python
+def final_labels(project: dict, labels: dict):
+    """最終ラベル（Calculated）から、画像ごとの表と BBox の表を作る。
+
+    Args:
+        project: JSON 全体（load_project の戻り値）
+        labels: ラベル ID → (グループ名, ラベル名) の辞書（label_names の戻り値）
+
+    Returns:
+        images: 1 行 1 画像。study_uid, final_class, n_boxes, target
+        boxes:  1 行 1 BBox。study_uid, x, y, w, h（1024px 基準）
+    """
+    annotations = project["datasets"][0]["annotations"]
+    rows = []
+    for ann in annotations:
+        group, name = labels[ann["labelId"]]
+        if group != "Calculated":
+            continue
+        d = ann["data"]
+        rows.append({
+            "study_uid": ann["StudyInstanceUID"],
+            "final_class": name,
+            "x": None if d is None else d["x"],
+            "y": None if d is None else d["y"],
+            "w": None if d is None else d["width"],
+            "h": None if d is None else d["height"],
+        })
+    calc = pd.DataFrame(rows)
+
+    images = (calc.groupby("study_uid")
+                  .agg(final_class=("final_class", "first"),
+                       n_boxes=("x", "count"))
+                  .reset_index())
+    images["target"] = (images["final_class"] == "Lung Opacity").astype(int)
+    boxes = calc.dropna(subset=["x"])[["study_uid", "x", "y", "w", "h"]].reset_index(drop=True)
+
+    return images, boxes
+```
+
+| 確かめる値 | 期待される数 |
+|---|---|
+| `len(rows)` | 33,968 |
+| `len(images)` | 29,684 |
+| `final_class` の内訳 | Lung Opacity 7,106、No Lung Opacity / Not Normal 12,788、Normal 9,790 |
+| `images["target"].sum()` | 7,106 |
+| `len(boxes)` と `images["n_boxes"].sum()` | どちらも 11,390 |
+
+結果：ユーザーの `final_labels` が動いた（ユーザーが確認）。
+
+### これまでの項目の状態（2026-12-07 時点）
+
+「済」は、ユーザーが動いたと確認したことから、動くために必要だった修正を「済」としたもの。書き方の修正は、反映を確かめていないものを「未確認」としている。
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-01 | `json.loads` のかっこの位置 | 済 |
+| G-02 | パスの文字列の `\` が化ける | 済 |
+| G-03 | f-string の中の `"` | 済 |
+| G-04 | `encoding="utf-8"` を付ける | 済 |
+| G-05 | 内包表記の `for` の順番 | 済 |
+| G-06 | 引数の `path` を使う | 済 |
+| G-07 | 型ヒントを中身に合わせる | 未確認 |
+| G-08 | 関数の途中のメモは `#` で書く | 未確認 |
+| G-09 | 名前の付け方（PEP 8） | 未確認 |
+| G-10 | 値がないときは `None` | 済 |
+| G-11 | 列名のつづり `final_class` | 済 |
+| G-12 | `is None` で比べる | 未確認 |
+| G-13 | 同じ式を繰り返さない・つづり・docstring・import | 未確認 |
+| G-14 | 変数名を中身に合わせる | 未確認 |
+| A-01 | `annotations` の場所 | 済 |
+| A-02 | 大きなデータを全部 `print` しない | 未確認 |
+| A-03 | 相対パスをやめて `paths.raw_dir()` を使う | 未対応 |
+| A-04 | リストと辞書の区別 | 済 |
+| A-05 | 関数の役割を 1 つにする | 済 |
+| A-06 | 確かめる `print` は `if __name__ == "__main__":` に | 未確認 |
+| A-07 | 辞書は `zip` でなく ID で引く | 済 |
+| A-08 | `Calculated` だけを残す | 済 |
+| A-09 | `final_class` にラベル名を入れる | 済 |

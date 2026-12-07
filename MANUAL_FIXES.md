@@ -147,3 +147,88 @@ print(annotations[0])
 ```
 
 結果：`jsonData` と、`labelGroups`・`annotations` を取り出すところまで動いた（ユーザーが確認）。
+
+---
+
+## 2026-12-07（2） ラベルの ID と名前の対応表（`labels` 辞書）の作成
+
+対象：`labelGroups` から、ラベルの ID → （グループ名, ラベル名）の辞書を作る部分。
+
+### 修正前のコード
+
+```python
+labels = {label["id"]:(labelGroups["name"],label["name"].strip()) for label in labelGroups["labels"]}
+```
+
+エラー：`TypeError: list indices must be integers or slices, not str`（エラーの全文は未確認。コードから判断した）
+
+### 文法の修正
+
+#### G-05 内包表記で `for` を 2 つ並べるときの順番【済】
+
+- 修正後：
+
+  ```python
+  labels = {label["id"]: (group["name"], label["name"].strip())
+            for group in labelGroups
+            for label in group["labels"]}
+  ```
+
+- 理由：
+  - 内包表記で `for` を 2 つ並べるときは、**外側のループを左（先）に**書く。
+  - 上の 1 行は、次の for 文と同じ意味である。
+
+    ```python
+    labels = {}
+    for group in labelGroups:            # 外側：グループを 1 つずつ
+        for label in group["labels"]:    # 内側：そのグループのラベルを 1 つずつ
+            labels[label["id"]] = (group["name"], label["name"].strip())
+    ```
+
+  - 順番を逆にすると、内側の `for` で `group` がまだ決まっていないので、`NameError` になる。
+
+### アルゴリズムの修正
+
+#### A-04 リストと、その中の辞書を区別する（`labelGroups` はリスト）【済】
+
+- 修正前：`labelGroups["name"]`、`labelGroups["labels"]`
+- 修正後：まず `for group in labelGroups` でグループ（辞書）を 1 つずつ取り出し、`group["name"]`、`group["labels"]` と書く。
+- 理由：
+  - `labelGroups` は、グループ 7 個の**リスト**である。`"name"` と `"labels"` を持つのは、リストの中の一つ一つのグループ（**辞書**）である。
+  - リストの中身は `labelGroups[0]` のように番号で取り出す。文字列で `["labels"]` と指定すると、`TypeError` になる。
+
+    ```
+    labelGroups（リスト）
+    ├── [0] {"name": "Default group", "labels": [...]}   ← 辞書
+    ├── ...
+    └── [6] {"name": "Adjudication",  "labels": [...]}
+    ```
+
+  - 確かめ方：`type(labelGroups)` が `list`、`type(labelGroups[0])` が `dict` になる。
+
+- 確かめること：`len(labels)` は 46 になるはずである。グループごとのラベルの数は次のとおりである。
+  - Default group：6
+  - QA：7
+  - Team 1：9
+  - Team 2：8
+  - Team 2a：8
+  - Calculated：3
+  - Adjudication：11
+
+  46 より少なければ、グループの間で同じ ID が使われていて、あとのもので上書きされている。
+
+結果：`labels` 辞書を作れた（ユーザーが確認）。
+
+### これまでの項目の状態（2026-12-07 時点）
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-01 | `json.loads` のかっこの位置 | 済 |
+| G-02 | パスの文字列の `\` が化ける | 済 |
+| G-03 | f-string の中の `"` | 未確認 |
+| G-04 | `encoding="utf-8"` を付ける | 済 |
+| G-05 | 内包表記の `for` の順番 | 済 |
+| A-01 | `annotations` の場所 | 済 |
+| A-02 | 大きなデータを全部 `print` しない | 未確認 |
+| A-03 | 相対パスをやめて `paths.raw_dir()` を使う | 未対応（annotations.py に仕上げるとき） |
+| A-04 | リストと辞書の区別 | 済 |

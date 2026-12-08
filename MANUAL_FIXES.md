@@ -847,3 +847,46 @@ def final_labels(project: dict, labels: dict):
 | A-13 | `columns=` は指定した列だけを残す | 済 |
 | A-14 | 比べる向き `> 1` | 済 |
 | A-15 | 引数名の誤りでグローバル変数を使う | 済 |
+
+---
+
+## 2026-12-08（3） 前の節の訂正：G-17、A-13〜A-15 はまだ直っていない
+
+### 訂正
+
+前の節（2026-12-08（2））で、G-17、A-13、A-14、A-15 を「済」とした。これは誤りである。
+
+- 「テスト 6 件が通った」のは、向こうのチャットがプッシュした版（`20b6d51`）でテストした結果だった。ユーザーの版の結果ではなかった。
+- その後ユーザーが自分の版でテストすると、`ImportError` で止まった（下の G-18）。
+- 添付された版は、最初に送ってもらった版と中身が同じだった（比べて確かめた）。① 〜 ④ はまだ直っていない。
+
+### 文法の修正
+
+#### G-18 ファイル名の誤り `annotation.py` → `annotations.py`【未対応】
+
+- 起きたこと：
+
+  ```
+  tests\test_annotations.py:9: in <module>
+      from gradresearch2.data import annotations as A
+  E   ImportError: cannot import name 'annotations' from 'gradresearch2.data'
+  ```
+
+- 原因：
+  - 自分の版を `annotation.py`（s なし）という名前で保存していた。
+  - Python の `import` は、**ファイル名をそのままモジュール名として**探す。テストは `annotations` を読み込もうとするので、`annotation.py` があっても見つからない。
+  - プッシュ済みの `annotations.py` を移動した後なので、`annotations.py` という名前のファイルが 1 つもなかった。
+  - こちらで、`annotation.py` という名前にすると同じ `ImportError` になることを再現した。
+- 直し方：`src/gradresearch2/data/annotations.py`（s あり）という名前で保存する。
+- 名前を直すと、テストは 6 件中 4 件が失敗する（こちらで確かめた）。G-17、A-13〜A-15 を直せば、6 件すべて通る。
+
+### 状態の訂正
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-17 | 名前のつづり（`proeject`、`render_counts`、`pfoject`） | 済 → **未対応** |
+| G-18 | ファイル名 `annotation.py` → `annotations.py` | **未対応** |
+| A-13 | `columns=` は指定した列だけを残す | 済 → **未対応** |
+| A-14 | 比べる向き `< 1` → `> 1` | 済 → **未対応** |
+| A-15 | 引数名の誤りでグローバル変数を使う | 済 → **未対応** |
+| G-16、A-10 | 使っていない変数・`creage_table` の削除 | 未確認 → **未対応**（添付の版に残っている） |

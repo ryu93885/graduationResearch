@@ -890,3 +890,29 @@ def final_labels(project: dict, labels: dict):
 | A-14 | 比べる向き `< 1` → `> 1` | 済 → **未対応** |
 | A-15 | 引数名の誤りでグローバル変数を使う | 済 → **未対応** |
 | G-16、A-10 | 使っていない変数・`creage_table` の削除 | 未確認 → **未対応**（添付の版に残っている） |
+
+---
+
+## 2026-12-08（4） ユーザーの版でテストが通った
+
+ファイル名を `annotations.py` に直し、G-17、A-13〜A-15 を直した。そのうえで、ユーザーが自分の版で `python -m pytest -q tests/test_annotations.py` を実行し、テストが通った（ユーザーが報告）。
+
+`tests/test_annotations.py` の 6 件で、次の 5 つが直っていることを確かめられる。
+
+| 番号 | 内容 | どのテストで確かめられるか | 状態 |
+|---|---|---|---|
+| G-17 | 名前のつづり（`proeject`、`render_counts`、`pfoject`） | `final_labels` を呼ぶ 3 件と、`test_reader_counts_counts_distinct_readers` | **済** |
+| G-18 | ファイル名 `annotations.py` | すべて（読み込めないと 1 件も実行されない） | **済** |
+| A-13 | `calc` の列に `final_class` を入れる | `final_labels` を呼ぶ 3 件 | **済** |
+| A-14 | 比べる向き `> 1` | `test_conflicting_final_labels_are_an_error` | **済** |
+| A-15 | 引数名を `project` にそろえる | `test_reader_counts_counts_distinct_readers`（import して呼ぶので、グローバル変数に頼ると `NameError`） | **済** |
+
+テストでは確かめられない G-16（使っていない変数・不要なコメント）と、A-10（`creage_table` の削除）は、未確認のままである。
+
+### 学んだこと（annotations.py 全体を通して）
+
+- **テストは、自分の目で確かめるより確実である。**
+  - A-14 の `< 1` はエラーにならず、実データで動かしても結果は同じに見えた。
+  - A-15 のグローバル変数の問題は、直接実行すると動いてしまった。
+  - どちらも、テストで初めて見つかった。
+- **ファイル名・関数名・引数名のつづりは、テストや呼び出し側と完全に一致させる。** 1 文字の違いで `ImportError`、`AttributeError`、`NameError` になる。

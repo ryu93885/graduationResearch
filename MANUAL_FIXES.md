@@ -736,3 +736,114 @@ def final_labels(project: dict, labels: dict):
 | A-10 | 重複した関数 `creage_table` を削除 | 向こうのチャットで手直し済み |
 | A-11 | データの前提を確かめる・空の表にも列を付ける | 向こうのチャットで手直し済み |
 | A-12 | `reader_counts` の追加 | 向こうのチャットで追加済み |
+
+---
+
+## 2026-12-08（2） ユーザーが手で反映した annotations.py の確認
+
+向こうのチャットの手直し（コミット `20b6d51`）を見ながら、ユーザーが自分の annotations.py に手で反映した。その版を、このチャットで実データとテスト（`tests/test_annotations.py`）で確かめた。
+
+- 送ってもらった時点では、テスト 6 件のうち 4 件が失敗した。
+- 次の G-17、A-13〜A-15 を直したあと、ユーザーの環境でテスト 6 件が通った（ユーザーが報告）。
+- 冒頭の説明（モジュールの docstring）は、ユーザーの判断で入れていない。動作には影響しない。
+
+### 文法の修正
+
+#### G-17 名前のつづりの誤り【済】
+
+| 場所 | 修正前 | 修正後 | 起きること |
+|---|---|---|---|
+| `final_labels` の for 文 | `_annotations(proeject)` | `_annotations(project)` | `NameError: name 'proeject' is not defined` で止まる |
+| 関数名 | `render_counts` | `reader_counts` | テストが `reader_counts` を呼ぶので `AttributeError`。render（描く）ではなく reader（読影者） |
+| `reader_counts` の引数 | `pfoject` | `project` | A-15 を参照 |
+
+### アルゴリズムの修正
+
+#### A-13 `pd.DataFrame(rows, columns=...)` は、指定した列だけを残す【済】
+
+- 修正前：`calc = pd.DataFrame(rows, columns=BOX_COLUMNS)`
+- 修正後：`calc = pd.DataFrame(rows, columns=["study_uid", "final_class", "x", "y", "w", "h"])`
+- 理由：
+  - `BOX_COLUMNS` は `["study_uid", "x", "y", "w", "h"]` で、`final_class` が入っていない。
+  - `columns=` を指定すると、**指定した列だけが残り、ほかの列は捨てられる**。このため、`final_class` のない表になり、次の `groupby(...)["final_class"]` で `KeyError: 'Column not found: final_class'` になる（実際に試した）。
+  - `BOX_COLUMNS` は、最後に BBox の表（`boxes`）を作るときだけに使う。`calc`（6 列）と `boxes`（5 列）は列が違うので、同じ定数は使えない。
+
+#### A-14 比べる向きの誤り `< 1` → `> 1`【済】
+
+- 修正前：`if (n_classes < 1).any():`
+- 修正後：`if (n_classes > 1).any():`
+- 理由：
+  - `nunique()` は種類の数なので、どの画像でも 1 以上である。`< 1` は決して成り立たず、**このチェックは一度も働かない**。
+  - 1 枚に 2 種類の最終ラベルを付けた表で試すと、`nunique` は 2 で、`< 1` は `False`、`> 1` は `True` だった。
+  - エラーにならないので気づきにくい。テスト `test_conflicting_final_labels_are_an_error` が、この誤りを見つける。
+
+#### A-15 引数名の誤りで、グローバル変数を使ってしまう【済】
+
+- 修正前：
+
+  ```python
+  def render_counts(pfoject: dict, labels: ...) -> pd.DataFrame:
+      for ann in _annotations(project):   # 引数は pfoject なのに project を使っている
+  ```
+
+- 修正後：引数名を `project` にそろえる。
+- 理由：
+  - 関数の中で、引数にない名前を使うと、Python はファイル全体の変数（**グローバル変数**）を探しに行く。
+
+    | 実行の仕方 | 結果 |
+    |---|---|
+    | ほかのファイルから `import` して呼ぶ（テスト、将来の tables.py） | `project` が見つからず `NameError` |
+    | `python -m gradresearch2.data.annotations` で直接実行して呼ぶ | `if __name__ == "__main__":` の中の `project` を**勝手に使って動いてしまう**（試すと 30,000 枚分の結果が返った） |
+
+  - 「自分で試すと動くのに、ほかから呼ぶと止まる」状態になる。引数の名前と、関数の中で使う名前を必ずそろえる。
+
+### まだ反映を確かめていない項目（テストでは見つからない）
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-16 | `info_image`、`annotations`（`final_labels` の 47・48 行目）と、`return` の後の `#print(len(labels)) 52` の削除 | 未確認（送ってもらった版には残っていた） |
+| A-10 | `creage_table` の削除（列名 `study_id` で、呼ぶとエラー） | 未確認（送ってもらった版には残っていた） |
+| — | `load_project` の docstring（`path(str | Path)`、return の名前）、`final_labels` の docstring の return、`from  pathlib` の空白 2 つ | 任意 |
+
+### 書き方のメモ
+
+- **関数の定義の順番：** `_annotations` を `final_labels` より後ろに定義しても動く。関数の中の名前は、**関数を呼んだときに**探されるためである。ファイルを読み込んだ時点では探されない。読みやすさのため、使う関数より前に置くことが多い。
+
+### 作業手順のメモ（git）
+
+ユーザーの PC では、`git pull` が反映されず、テストが 24 件（取り込む前の数）しか実行されていなかった。原因と対処は次のとおりである。
+
+- **原因：** 自分で作った `src/gradresearch2/data/annotations.py` が、git に登録されていないファイル（untracked）として残っていた。取り込むコミットが同じ場所に `annotations.py` を**新しく追加する**ため、git が上書きを避けて止まった。
+
+  ```
+  error: The following untracked working tree files would be overwritten by merge:
+          src/gradresearch2/data/annotations.py
+  ```
+
+- **`git checkout -- <ファイル>` が使えなかった理由：** このコマンドは、git に**登録済み**のファイルを元に戻すものである。登録されていないファイルには `pathspec '...' did not match any file(s) known to git` になる。
+- **対処：**
+  1. 自分のファイルを、リポジトリの外へ**移動**した（コピーでは元のファイルが残るので、だめ）。
+  2. `git pull origin claude/great-babbage-7k1yb4` を実行した。
+  3. `pip install -e ".[dev]"` を実行した。
+  4. `python -m pytest -q` で 30 件が通った。
+- **確かめ方：** テストの件数で、取り込めたかがわかる。
+
+  | 状態 | 件数 |
+  |---|---|
+  | 取り込む前（`4883d2e`） | 24 件 |
+  | 取り込んだ後（`20b6d51`） | 30 件（`test_annotations.py` の 6 件が増える） |
+
+- **これからの注意：** 向こうのチャットがプッシュするファイルと同じ名前のファイルを、手元で新しく作っていると、同じことが起きる。自分の版は、別の名前かリポジトリの外で書くとよい。
+
+### これまでの項目の状態（2026-12-08 時点）
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-01〜G-15 | （前の節を参照） | 済 |
+| G-16 | 使っていない変数・不要なコメント | プッシュ済みの版は済。ユーザーの版は未確認 |
+| G-17 | 名前のつづり（`proeject`、`render_counts`、`pfoject`） | 済 |
+| A-01〜A-09、A-11、A-12 | （前の節を参照） | 済 |
+| A-10 | `creage_table` の削除 | プッシュ済みの版は済。ユーザーの版は未確認 |
+| A-13 | `columns=` は指定した列だけを残す | 済 |
+| A-14 | 比べる向き `> 1` | 済 |
+| A-15 | 引数名の誤りでグローバル変数を使う | 済 |

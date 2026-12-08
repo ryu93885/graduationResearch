@@ -589,3 +589,150 @@ def final_labels(project: dict, labels: dict):
 | A-07 | 辞書は `zip` でなく ID で引く | 済 |
 | A-08 | `Calculated` だけを残す | 済 |
 | A-09 | `final_class` にラベル名を入れる | 済 |
+
+---
+
+## 2026-12-08 annotations.py の完成版と、「卒業研究コード修正」での手直し
+
+完成版の annotations.py は、ユーザーが「卒業研究コード修正」のチャットに添付した。そのチャットで手直しし、graduationResearch2（ブランチ `claude/great-babbage-7k1yb4`）にプッシュした。
+
+- 手直しの前の版：コミット `4260903`
+- 手直しのあとの版：コミット `20b6d51`
+
+手直しの番号は、graduationResearch2 の修正レポートの番号（R-37〜R-41）である。この節では、それを G・A に分けて記録する。
+
+このチャットでも、手直しのあとの版を確かめた。テストは 30 件すべて通り、実データの件数も一致した。
+
+| 確かめた値 | 結果 |
+|---|---|
+| 最終ラベルのある画像 | 29,684 |
+| 最終ラベルの内訳 | Lung Opacity 7,106、No Lung Opacity / Not Normal 12,788、Normal 9,790 |
+| BBox | 11,390 |
+| 1 枚あたりの BBox の数 | 0 個：22,578、1 個：3,030、2 個：3,892、3 個：160、4 個：24 |
+| 読影者の人数 | 1 人：24,401、2 人：667、3 人：4,602、4 人：14 |
+
+### 前の節の項目の状態（完成版で確かめた）
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-07 | 型ヒントを中身に合わせる | 未対応のまま残っていた → G-15 として手直し |
+| G-08 | 関数の途中のメモは `#` で書く | 済 |
+| G-09 | 名前の付け方（PEP 8） | 一部（`jsonData` が残っていた。手直しで削除） |
+| G-12 | `is None` で比べる | 済 |
+| G-13 | 同じ式を繰り返さない・つづり・docstring・import | 一部（`final_labels` の docstring の return が空 → G-15 で手直し） |
+| G-14 | 変数名を中身に合わせる | 一部（`ann`、`annotations` に直した。使わない `info_image` が残っていた → G-16） |
+| A-02 | 大きなデータを全部 `print` しない | 済 |
+| A-03 | 相対パスをやめて `paths.raw_dir()` を使う | 済（`if __name__ == "__main__":` の中で使っている） |
+| A-06 | 確かめる `print` は `if __name__ == "__main__":` に | 済 |
+
+### 文法の修正
+
+#### G-15 型ヒントが実際の戻り値と合っていない（R-38）【向こうのチャットで手直し】
+
+- 修正前：
+  - `def load_project(path)->tuple[dict,dict]:`（実際は辞書を 1 つ返す）
+  - `def final_labels(project:dict,labels:dict)->dict:`（実際は表を 2 つ返す）
+- 修正後：
+  - `def load_project(path: str | Path) -> dict:`
+  - `def final_labels(project: dict, labels: dict[str, tuple[str, str]]) -> tuple[pd.DataFrame, pd.DataFrame]:`
+- 理由：
+  - 型ヒントは、関数が**受け取るもの**（`->` の前）と**返すもの**（`->` の後）を書く。
+  - 値を 2 つ返す（`return images, boxes`）ときは、タプルとして返るので `tuple[A, B]` と書く。
+  - `dict[str, tuple[str, str]]` は、「キーが文字列、値が（文字列, 文字列）のタプル」の辞書という意味である。
+  - docstring の return にも、列名と単位を書いた。
+
+#### G-16 使っていない変数と、不要なコメント（R-39）【向こうのチャットで手直し】
+
+- 次の 3 つを削除した。
+  - `label_names` の中の `annotations = ...`
+  - `final_labels` の中の `info_image = ...`
+  - `return` の後の `#print(len(labels)) 52`
+- import の前に付けていた、関数名のコメント（`#load_project()`、`#final_labels()`）も削除した。import は、ファイルの先頭にまとめて書くだけでよい。
+- 理由：使わない変数は、読む人に「どこかで使うのか」と思わせる。`return` の後の行は実行されない。
+
+### アルゴリズムの修正
+
+#### A-10 中身が重複し、呼ぶとエラーになる関数 `creage_table`（R-37）【向こうのチャットで手直し】
+
+- 修正前：
+
+  ```python
+  def creage_table(calc:pd.DataFrame)->tuple[pd.DataFrame,pd.DataFrame]:
+      per_image = calc.groupby("study_id").agg(...)
+  ```
+
+- 対応：関数ごと削除した。
+- 理由：
+  - 列名が `study_id` になっている（正しくは `study_uid`）。このため、呼ぶと `KeyError` で止まる。
+  - 中身は、`final_labels` の後半と同じである。同じ処理を 2 か所に書くと、片方だけ直して食い違う原因になる。
+  - 関数名もつづりが違う（`create` → `creage`）。
+
+#### A-11 データの前提をプログラムで確かめる（R-40）【向こうのチャットで手直し】
+
+- 追加 1：1 枚の画像に 2 種類の最終ラベルが付いていたら、エラーで止める。
+
+  ```python
+  n_classes = calc.groupby("study_uid")["final_class"].nunique()   # 画像ごとの種類の数
+  if (n_classes > 1).any():
+      raise ValueError(...)
+  ```
+
+  - `groupby("final_class", "first")` は最初の値しか見ない。このため、前提が崩れていても気づけない。
+  - 実データでは 0 件だが、こうして確かめておくと、前提が崩れたときに分かる。
+- 追加 2：最終ラベルが 0 件のときも、列名のある空の表を返す。
+
+  ```python
+  calc = pd.DataFrame(rows, columns=["study_uid", "final_class", "x", "y", "w", "h"])
+  ```
+
+  - `rows` が空だと、`pd.DataFrame(rows)` は列のない表になる。このため、次の `groupby("study_uid")` で `KeyError` になる。
+  - `columns=` を指定すると、空でも列ができる（テスト用の小さな JSON で起きうる）。
+
+#### A-12 読影者の人数を数える `reader_counts` の追加（R-41）【向こうのチャットで追加】
+
+- これは**ユーザーではなく、向こうのチャットが書いた関数**である。
+- 役割：画像ごとに、Team 1・Team 2・Team 2a の注釈を付けた人（`createdById`）の**種類の数**を数える。R-33・R-34 で、1 人読影と複数人読影を分けて評価するために使う。
+- 使っている書き方：
+
+  ```python
+  from collections import defaultdict
+  readers = defaultdict(set)            # 初めてのキーには、空の set が自動で用意される
+  readers[uid].add(ann["createdById"])  # set は同じ値を 2 回入れても 1 つにまとまる
+  n = len(readers[uid])                 # → 読影者の人数（重複なし）
+  ```
+
+  - 同じ読影者が 1 枚に BBox を 2 つ描くと、注釈は 2 件になる。`set` で重複を除くので、人数は 1 人と数えられる。
+
+### 書き方のメモ（手直しの版で使われているもの）
+
+- **定数は大文字で、ファイルの先頭にまとめる。**
+  - 例：`FINAL_GROUP = "Calculated"`、`READER_GROUPS = ("Team 1", "Team 2", "Team 2a")`、`POSITIVE_CLASS = "Lung Opacity"`
+  - 同じ文字列を何か所にも書かないので、つづりの誤りを防げる。
+- **名前の先頭の `_` は、「このファイルの中だけで使う」という印である。**
+  - 例：`_annotations(project)` は `project["datasets"][0]["annotations"]` を返すだけの関数で、3 つの関数で共通に使う。
+  - Python の決まりではなく、慣習である。外からも呼べるが、呼ばない前提を示す。
+- **`from __future__ import annotations`** は、型ヒントの新しい書き方（`str | Path` など）を、古い版の Python でも使えるようにするための 1 行である。名前は似ているが、`annotations.py` のアノテーションとは関係ない。
+
+### 未決の事項（方針は「卒業研究コード修正」で決める）
+
+- **Q-38：読影者の人数の扱い。** 3 人以上の画像は 4,616 枚（3 人：4,602、4 人：14）で、公式の説明の「3 人で読んだ画像 4,527 例」と合わない。tables.py を作るときに、次のどちらにするかを決める。
+  - 人数をそのまま列にする
+  - 「複数人読影（2 人以上）」にまとめる
+
+### これまでの項目の状態（2026-12-08 時点）
+
+| 番号 | 内容 | 状態 |
+|---|---|---|
+| G-01〜G-06 | （前の節を参照） | 済 |
+| G-07 | 型ヒントを中身に合わせる | G-15 で手直し済み |
+| G-08 | 関数の途中のメモは `#` で書く | 済 |
+| G-09 | 名前の付け方（PEP 8） | 済（手直しで残りを削除） |
+| G-10〜G-12 | （前の節を参照） | 済 |
+| G-13 | 同じ式を繰り返さない・つづり・docstring・import | 済（docstring は G-15 で手直し） |
+| G-14 | 変数名を中身に合わせる | 済（残りは G-16 で手直し） |
+| G-15 | 型ヒントと docstring の return | 向こうのチャットで手直し済み |
+| G-16 | 使っていない変数・不要なコメント | 向こうのチャットで手直し済み |
+| A-01〜A-09 | （前の節を参照） | 済 |
+| A-10 | 重複した関数 `creage_table` を削除 | 向こうのチャットで手直し済み |
+| A-11 | データの前提を確かめる・空の表にも列を付ける | 向こうのチャットで手直し済み |
+| A-12 | `reader_counts` の追加 | 向こうのチャットで追加済み |

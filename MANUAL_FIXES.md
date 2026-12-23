@@ -916,3 +916,152 @@ def final_labels(project: dict, labels: dict):
   - A-15 のグローバル変数の問題は、直接実行すると動いてしまった。
   - どちらも、テストで初めて見つかった。
 - **ファイル名・関数名・引数名のつづりは、テストや呼び出し側と完全に一致させる。** 1 文字の違いで `ImportError`、`AttributeError`、`NameError` になる。
+
+---
+
+## 2026-12-23 tables.py（v1〜v8 と、手で書き写した版）
+
+tables.py は、ユーザーが計画に沿って書き、このチャットで 8 回確認しながら直した。その後「卒業研究コード修正」のチャットで手直し（R-42〜R-46、Q-39）を受け、ユーザーがそれを手で書き写した版（R-47 の 6 か所を直した版）で、テスト 40 件がすべて通った（向こうのチャットで確認。実データでも 30,000 行、BBox 11,390 個、患者 12,274 人）。このため、下の項目はすべて**済**である。
+
+### 文法の修正
+
+#### G-19 import の取り違え【済】
+
+- 修正前：`from pathlib import paths`
+- 修正後：`from pathlib import Path` と `from gradresearch2 import paths`
+- 理由：`pathlib` は標準ライブラリで、`paths` という名前はない（`ImportError`）。`paths` はこのプロジェクトの部品（`gradresearch2/paths.py`）である。`Path` を import し忘れると、`save_as_csv` で `NameError: name 'Path' is not defined` になった。
+
+#### G-20 名前のつづり【済】
+
+| 修正前 | 修正後 | 起きたこと |
+|---|---|---|
+| `on="study_id"` | `on="study_uid"`（`KEY`） | `KeyError` |
+| `finnla` | `fillna` | `AttributeError` |
+| `Key` | `KEY` | `NameError`（v6 と、手で書き写した版の 2 回） |
+| `table_in_func.clumns` | `.columns` | `AttributeError` |
+| `errors="cerce"` | `errors="coerce"` | `ValueError: invalid error value specified` |
+| `tabel = merge_and_mark_table(...)` | `table = ...` | 次の行で `table` が見つからない |
+| `image.csv` | `images.csv` | 動くが、計画と違うファイル名になる |
+
+- `tabel` は特に気づきにくい。ファイルの最後の `__main__` でも `table` を作っていたので、`python tables.py` と直接実行すると、そちらの `table` が使われて動いてしまった（A-15 と同じ「グローバル変数」の問題）。
+
+#### G-21 `pd.to_numeric` は Series のメソッドではない【済】
+
+- 修正前：`table["age"].to_numeric(errors="coerce")`
+- 修正後：`pd.to_numeric(table["age"], errors="coerce")`
+- 理由：`to_numeric` は pandas（`pd`）の関数で、列を**引数として渡す**。`fillna`・`astype` のような列のメソッドとは書き方が違う（`AttributeError`）。
+
+#### G-22 表を関数のように呼んでいた【済】
+
+- 修正前：`table()`
+- 修正後：`table`
+- 理由：DataFrame の後ろに `()` を付けると「呼び出し」になり、`TypeError: 'DataFrame' object is not callable` になる。`()` を付けるのは関数とメソッドだけである。
+
+#### G-23 関数を呼ぶときの引数の数【済】
+
+| 修正前 | 起きたこと | 修正後 |
+|---|---|---|
+| `check_rows_n()` | `TypeError: missing 2 required positional arguments` | `check_rows_n(table, mapping_table)` |
+| `rescale_boxes(boxes, [KEY, "x", "y"])` | `TypeError`（引数は 1 つ） | `rescale_boxes(boxes)` |
+| `sort_table(boxes,)` | エラーにならず、`KEY` だけで並ぶ | `sort_table(boxes, [KEY, "x", "y"])` |
+
+- 定義（`def` の行）の引数と、呼ぶ側の引数を見比べる。並べる列は、呼ぶ側で渡さないと初期値（`KEY`）が使われる。
+
+#### G-24 `os.path.join` の結果は文字列である【済】
+
+- 修正前：`out = os.path.join(out_dir, name)` のあとで `out.mkdir(...)` や `out_dir.mkdir(...)`
+- 修正後：`out_dir = Path(out_dir)`、`out = out_dir / name`
+- 理由：`os.path.join` が返すのは `str` で、`str` に `mkdir` はない（`AttributeError`）。`Path` にそろえれば、`/` でつなげて、`mkdir` も使える。
+
+#### G-25 比較の記号と定数の定義【済】
+
+- 修正前：`age . MAX_AGE`（`MAX_AGE` の定義もなかった）
+- 修正後：`age > MAX_AGE` と、ファイルの先頭に `MAX_AGE = 120`
+- 理由：`.` は属性を取り出す記号で、比較にならない。定数は、使う前にファイルの先頭で定義する（ないと `NameError`）。
+
+### アルゴリズムの修正
+
+#### A-16 4 つの表をすべて結び付ける【済】
+
+- 修正前：`mapping_table` と `tags_df` だけを結び付けていた。
+- 修正後：`mapping_table` をもとにして、`labels_df`、`readers_df`、`tags_df` を順に `merge(on=KEY, how="left", validate="one_to_one")` で結び付ける。
+- 理由：
+  - `how="left"` で、もとの表（`mapping_table`、30,000 行）の行をすべて残す。最終ラベルのない 316 枚も消えない。
+  - `validate="one_to_one"` で、どちらかの表に同じ `study_uid` が 2 回出てきたら止まる。行が増える事故を防ぐ。
+
+#### A-17 空がある列は `int` にできない【済】
+
+- 修正前：`table["target"].astype(int)`
+- 修正後：`table["target"].astype("Int64")`
+- 理由：
+  - 最終ラベルのない画像は `target` が空（NaN）になる。`int` は空を表せないので `IntCastingNaNError` になる。`"Int64"`（大文字の I）は空（`<NA>`）を許す整数である。
+  - `n_boxes` と `n_readers` は、空を 0 で埋めてよい（BBox 0 個、読影者 0 人）。`target` を 0 で埋めると「陰性」と区別できなくなるので、埋めない。
+
+#### A-18 `save_as_csv` は、受け取った場所と名前に保存する【済】
+
+- 修正前：`mkdir` したフォルダと `to_csv` の保存先が違う、引数の `out_dir`・`name` を使わず `processed_dir()/images.csv` に保存する、実際と違うパスを返す、などがあった。
+- 修正後：
+
+  ```python
+  out_dir = Path(out_dir)
+  out_dir.mkdir(parents=True, exist_ok=True)
+  out = out_dir / name
+  table.to_csv(out, index=False)
+  return out
+  ```
+
+- 理由：同じ関数で `images.csv` と `boxes.csv` の両方を保存するには、場所と名前を引数から使う必要がある。フォルダがないと `to_csv` は `OSError` になるので、保存する前に**同じフォルダ**を作る。
+
+#### A-19 `.copy()` を置く場所【済】
+
+- 修正前：`table["has_final_label"] = table["final_class"].notna().copy()`
+- 修正後：関数の最初で `table = table.copy()` とし、そのあとで列を加える。
+- 理由：
+  - 列の結果（Series）をコピーしても、渡された表に列を加えることは変わらない。呼んだ側の表が書き換わる。
+  - コピーが必要なのは、**表を書き換える関数**（`mark_table`、`rescale_boxes`）だけである。読むだけの関数（`check_boxes`）には要らない。
+
+#### A-20 行数は対応表と比べる【済】
+
+- 修正前：`check_rows_n(table, labels_df)`
+- 修正後：`check_rows_n(table, mapping_table)`
+- 理由：`labels_df` は最終ラベルのある 29,684 行、画像の表は 30,000 行なので、必ず失敗した（`AssertionError`）。「行が増えも減りもしていない」ことを確かめるには、もとにした表と比べる。
+
+#### A-21 BBox は `study_uid`、`x`、`y` の順に並べる【済】
+
+- 修正前：`study_uid` だけ、または `study_uid` と `x` で並べていた。
+- 修正後：`sort_table(boxes, [KEY, "x", "y"])`
+- 理由：実データでは、同じ画像で `x` が同じ BBox が 15 組あった。`(study_uid, x, y)` なら重複がない。並び順が 1 つに決まると、何度作っても同じ CSV になる（再現性）。
+
+#### A-22 `make_boxes_table` には BBox の表を渡し、`merge_and_mark_table` の外で呼ぶ【済】
+
+- 修正前：`merge_and_mark_table` の中で `boxes_table = make_boxes_table(table)`
+- 修正後：外側で順に呼ぶ（リポジトリでは `build_tables` にまとめた）。
+
+  ```python
+  table = merge_and_mark_table(mapping_table, labels_df, readers_df, tags_df)
+  boxes = make_boxes_table(boxes_df)   # final_labels の 2 つ目の戻り値
+  check_boxes(boxes, table)
+  ```
+
+- 理由：`table` は 1 行 1 画像の表で、`x`・`y` の列がない（`KeyError: 'x'`）。また、関数の中で作っても `return` しなければ外に出てこない。1 つの関数には 1 つの仕事だけをさせる。
+
+#### A-23 確かめには `assert` ではなく `raise ValueError` を使う【済（リポジトリの版）】
+
+- 修正前：`assert len(boxes) == table["n_boxes"].sum(), "..."`
+- 修正後：`if ...: raise ValueError(f"BBox の行数 {len(boxes)} が ... {table['n_boxes'].sum()} と違う")`
+- 理由：`assert` は `python -O` で実行すると読み飛ばされる。データの確かめは必ず働く `raise` にする。メッセージに実際の数を入れると、止まったときに原因を探しやすい。リポジトリの版では、画像ごとの BBox の数が `n_boxes` と一致するかも確かめている。
+
+### 残っていてもよいもの（動作に影響しない）
+
+| 内容 | 状態 |
+|---|---|
+| 使っていない `from gradresearch2 import paths` | 任意 |
+| 中身のない `process_exception` | 任意 |
+| 重複した `return` | 任意 |
+| `__main__` の試しの呼び出し（テストに移してある） | 任意 |
+
+### 学んだこと（tables.py 全体を通して）
+
+- **手で書き写すと、つづりの誤りが入りやすい。** 手直しされた版を書き写した版では、6 か所の誤りでテスト 10 件中 8 件が失敗した。リポジトリの版をそのまま使うときは `git pull`、自分で書き写したときは必ず `python -m pytest -q` を実行する。
+- **最初の誤りが、後ろの誤りを隠す。** `clumns` で止まると、その先の `cerce` や `Key` は実行されないので見つからない。静的検査（`pyflakes`）を使うと、未定義の名前をまとめて見つけられる。
+- **小さな表で試す。** 3 行（A、B、ラベルのない C）の表で試すと、行数・型・空の扱いをすぐに確かめられた。

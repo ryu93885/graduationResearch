@@ -1065,3 +1065,148 @@ tables.py は、ユーザーが計画に沿って書き、このチャットで 
 - **手で書き写すと、つづりの誤りが入りやすい。** 手直しされた版を書き写した版では、6 か所の誤りでテスト 10 件中 8 件が失敗した。リポジトリの版をそのまま使うときは `git pull`、自分で書き写したときは必ず `python -m pytest -q` を実行する。
 - **最初の誤りが、後ろの誤りを隠す。** `clumns` で止まると、その先の `cerce` や `Key` は実行されないので見つからない。静的検査（`pyflakes`）を使うと、未定義の名前をまとめて見つけられる。
 - **小さな表で試す。** 3 行（A、B、ラベルのない C）の表で試すと、行数・型・空の扱いをすぐに確かめられた。
+
+---
+
+## 2026-12-24 mapping.py（v1〜v7）
+
+mapping.py は、「卒業研究コード修正」のチャットで決めた方針（2026-12-23）に沿って、ユーザーがステップごとに書いた。このチャットで 7 回確認した。最後の版は、実データで 30,000 行、患者 12,274 人、1 人の最大 75 枚を表示し、`check_mapping` は 0 件・重複・形の崩れた `img_id` の 3 つの場合で正しく止まった。ただし、G-34 が残っているので、Python 3.10・3.11 では動かない。
+
+### 文法の修正
+
+#### G-26 `=~` は 1 つの演算子ではない【済】
+
+- 修正前：`datalist =~ datalist.copy()`
+- 修正後：この行を削除
+- 理由：`=~` は `=` と `~` の 2 つの記号として読まれる。`~` はビットを反転する記号なので、リストに使うと `TypeError: bad operand type for unary ~: 'list'` になる。
+
+#### G-27 `is_unique` は属性で、メソッドではない【済】
+
+- 修正前：`table["study_uid"].is_unique()`
+- 修正後：`table["study_uid"].is_unique`、または `table["study_uid"].duplicated().sum()`
+- 理由：`is_unique` はすでに `True` / `False` の値なので、`()` を付けると `TypeError: 'bool' object is not callable` になる（tables.py の G-22 と同じ「値を呼び出す」誤り）。
+
+#### G-28 `.str` は列（Series）にしか使えない【済】
+
+- 修正前：`table.str.fullmatch(...)`
+- 修正後：`table["nih_img_id"].str.fullmatch(...)`
+- 理由：DataFrame には `.str` がない（`AttributeError`）。どの列を確かめるかを指定する。
+
+#### G-29 正規表現の `\` と `/`【済】
+
+- 修正前：`r"d{8}_/d{3}/.png"`
+- 修正後：`r"\d{8}_\d{3}\.png"`
+- 理由：`\d` は「数字 1 文字」、`\.` は「ピリオドそのもの」である。`/` は特別な意味のない文字で、`d` だけだと文字の d そのものになる。誤った版は、正しい `img_id` にも False を返した（正しいデータで止まる）。v2 では先頭の `d` だけ `\` が抜けていた。
+
+#### G-30 `[[列名, 列名]]` は DataFrame の書き方である【済】
+
+- 修正前：`datalist[["img_id", "StudyInstanceUID"]]`、`datalist[:len(datalist)][[...]]`
+- 修正後：この行を削除（使うキーは、ループの中の辞書で選んでいる）
+- 理由：リストの `[]` に書けるのは番号か範囲だけで、`TypeError: list indices must be integers or slices, not list` になる。`datalist[:len(datalist)]` は元と同じリストである。
+
+#### G-31 文字列の切り出しの向き【済】
+
+| 修正前 | 結果 |
+|---|---|
+| `value["img_id"][-8:]` | `"_000.png"`（後ろから 8 文字） |
+| `value["img_id"][len(value)-8:]` | `len(value)` は辞書のキーの数（実データで 11）なので `[3:]` になり `"12773_000.png"` |
+| `value["img_id"][8:]` | `"_000.png"`（8 番目から最後まで） |
+| `value["img_id"][7:]` | `"3_000.png"` |
+| **`value["img_id"][:8]`** | **`"00012773"`（最初から 8 番目の手前まで）** |
+
+- `[始め:終わり]` で、コロンの左が始め、右が終わりである。番号は 0 から数え、終わりの番号の文字は含まない。数字を変えても、コロンが数字の右にある限り「そこから最後まで」になる。
+
+#### G-32 名前のつづり【済】
+
+| 修正前 | 修正後 | 起きたこと |
+|---|---|---|
+| `"nig_img_id"` | `"nih_img_id"` | 右側では `KeyError`、左側では計画と違う列名になる |
+| `value["StudiyInstanceUID"]` | `value["StudyInstanceUID"]` | `KeyError` |
+| `value["image_id"]` | `value["img_id"]` | `KeyError` |
+| `FINAL_GROUP = "Calculated"` | 削除 | annotations.py の定数で、使っていない |
+
+#### G-33 `len()` に何も渡していない【済】
+
+- 修正前：`print(f"行数:{len()}")`
+- 修正後：`print(f"行数:{len(df)}")`
+- 理由：`len()` は渡したものの長さを返す関数で、`TypeError: len() takes exactly one argument (0 given)` になる。
+
+#### G-34 f-string の中で、外側と同じ `"` を使う【未対応】
+
+- 修正前：`print(f"患者の数:{df["patient_id"].nunique()}")`（50・51 行目）
+- 修正後：`print(f"患者の数:{df['patient_id'].nunique()}")`
+- 理由：外側と同じ `"` を `{}` の中で使えるのは Python 3.12 からである。このリポジトリは 3.10 以上が対象（`pyproject.toml` の `requires-python = ">=3.10"`）で、Python 3.11 で試すと `SyntaxError: f-string: unmatched '['` になり、ファイルを読み込めなかった。3.12 と 3.13 では動く。v1 の `check_mapping` でも同じ誤りがあり、そちらは直っている。
+
+### アルゴリズムの修正
+
+#### A-24 JSON の一番外側の型を確かめる【済】
+
+- 内容：対応表の JSON は、annotations の JSON（辞書）と違い、全体が 30,000 件のリストである。`load_mapping` で `isinstance(jsonfile, list)` を確かめ、違えば `ValueError` で止める。最初の版から正しく書けていた。
+
+#### A-25 JSON のキーと、表の列名を区別する【済】
+
+- 修正前：辞書の右側で `value["study_uid"]`・`value["patient_id"]`、`check_mapping` で `table["img_id"]`・`table["image_id"]` を読んでいた。
+- 修正後：
+
+  | JSON のキー（辞書の右側） | 表の列名（辞書の左側。`check_mapping` で使う） |
+  |---|---|
+  | `StudyInstanceUID` | `study_uid` |
+  | `img_id` | `nih_img_id` |
+  | （なし。`img_id[:8]` から作る） | `patient_id` |
+
+- 理由：`create_dataframe` の中は JSON の 1 件を読み、`check_mapping` は作った表を読む。名前を変える境目は、辞書の左右である。列名は tables.py の `KEY`（`study_uid`）とそろえないと、`merge` で `KeyError` になる。
+
+#### A-26 `append` したあとに `clear()` すると、リストの中も空になる【済】
+
+- 修正前：`rows.append(dictionary)` のあとに `dictionary.clear()`
+- 修正後：`clear()` を削除
+- 理由：`append` は辞書のコピーではなく、辞書そのものをリストに入れる。そのあとで `clear()` すると、リストの中の辞書も空になる（試すと `[{}, {}]`）。ループの中で `dictionary = {...}` と書くたびに新しい辞書が作られるので、`clear()` は不要である。
+
+#### A-27 受け取ったデータを書き換えない【済】
+
+- 修正前：`value["patient_id"] = value["img_id"][:8]` のあとで、辞書に `value["patient_id"]` を入れていた。
+- 修正後：`"patient_id": value["img_id"][:8]` と、辞書の右側で直接計算する。
+- 理由：
+  - 修正前の書き方は、`load_mapping` が返したリストの各件に `patient_id` を書き足していた（実データで確かめた）。
+  - リストの `.copy()` は**浅いコピー**で、入れ物のリストだけが新しくなり、中の辞書は元と同じものである。このため `.copy()` では元のデータを守れない。
+
+    ```python
+    a = [{"k": 1}]
+    b = a.copy()
+    b[0]["k"] = 2
+    print(a)   # [{'k': 2}]
+    ```
+
+  - 書き換え自体をやめれば、コピーも要らない。
+
+#### A-28 重複の確かめの向きと、文に入れるもの【済】
+
+- 修正前：`if table["study_uid"].is_unique():`（向きが逆で、正しいデータで止まる）、文に `{table["study_uid"]}`（30,000 行の列全体）
+- 修正後：
+
+  ```python
+  n_dup = table["study_uid"].duplicated().sum()
+  if n_dup > 0:
+      raise ValueError(f"study_uidが{n_dup}個重複している。")
+  ```
+
+- 理由：`is_unique` は重複が**ない**とき `True` である。文には、列全体ではなく、原因を探す手がかりになる件数を入れる。v2 の `if not ... == 0:` も正しく動いたが、否定が二重で読みにくかった。
+
+#### A-29 0 件のときも正しい文で止める【済】
+
+- 修正前：`pd.DataFrame(rows)`、0 件の確かめより前に `table["study_uid"]` を読んでいた。
+- 修正後：`pd.DataFrame(rows, columns=["study_uid", "patient_id", "nih_img_id"])`、0 件の確かめを最初に置く。
+- 理由：`rows` が空だと、`pd.DataFrame(rows)` は列が 1 つもない表を作る。その表で `table["study_uid"]` を読むと、「データが空」ではなく `KeyError: 'study_uid'` で止まった。確かめは「前提が成り立っているか」から順に並べる（0 件でない → 重複がない → 形が正しい）。
+
+#### A-30 患者の数は `nunique()` で数える【済】
+
+- 修正前：`print(f"患者の数:{len(df)}")`（30,000。画像の数）
+- 修正後：`df["patient_id"].nunique()`（12,274）
+- 理由：1 人の患者が複数の画像を持つので、行数は患者の数ではない。値の種類の数を数える。1 人の最大枚数は `df["patient_id"].value_counts()` の最大の値（75）である。
+
+### 学んだこと（mapping.py 全体を通して）
+
+- **データの入れ物の形を、まず確かめる。** リストか辞書か、DataFrame か Series かで、使える書き方が違う（G-28、G-30）。
+- **「どこの名前か」を意識する。** JSON のキー、表の列名、変数名、関数名は、それぞれ別のものである（A-25）。
+- **リストや辞書は「同じものを指す」ことがある。** `append` したもの、浅いコピーしたものは、元と同じ中身を指している（A-26、A-27）。
+- **確かめの関数は、止まるべき場合をすべて試す。** 0 件・重複・形の崩れの 3 つを小さな表で試して、それぞれが正しい文で止まることを確かめた（A-29 は、0 件を試して初めて見つかった）。
